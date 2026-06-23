@@ -1,0 +1,561 @@
+{% extends "base.html" %}
+{% set active = 'customers' %}
+{% block title %}Клиенты — ChurnGuard{% endblock %}
+
+{% block head %}
+<style>
+.filter-bar {
+  display:flex; gap:.6rem; flex-wrap:wrap; align-items:center; margin-bottom:.9rem;
+  padding-bottom:.9rem; border-bottom:1px solid var(--border);
+}
+.filter-bar input { max-width:210px; }
+.filter-bar select { max-width:150px; }
+
+.filter-chips { display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:.75rem; min-height:24px; }
+.chip {
+  display:inline-flex; align-items:center; gap:.3rem;
+  padding:.18rem .6rem; border-radius:20px; font-family:var(--mono); font-size:.65rem;
+  background:rgba(99,102,241,.12); color:var(--accent-h); border:1px solid rgba(99,102,241,.25);
+}
+.chip button { background:none; border:none; color:inherit; cursor:pointer; padding:0; font-size:.8rem; line-height:1; }
+
+.stats-row {
+  display:flex; gap:1rem; margin-bottom:.75rem; flex-wrap:wrap;
+}
+.stat-pill {
+  font-family:var(--mono); font-size:.68rem; color:var(--muted);
+  background:var(--bg); border:1px solid var(--border); border-radius:6px;
+  padding:.25rem .65rem;
+}
+.stat-pill strong { color:var(--text); }
+
+.sort-arrow { cursor:pointer; user-select:none; }
+.sort-arrow.asc::after  { content:' ↑'; color:var(--accent); }
+.sort-arrow.desc::after { content:' ↓'; color:var(--accent); }
+.rec-modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1000;display:flex;align-items:center;justify-content:center;padding:1rem}
+.rec-modal{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);width:100%;max-width:540px;max-height:90vh;overflow-y:auto}
+.rec-modal-head{padding:1.25rem 1.25rem .75rem;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:flex-start}
+.rec-modal-head h3{font-size:1rem;font-weight:700}
+.rec-modal-head .sub{font-size:.75rem;color:var(--muted);margin-top:2px}
+.rec-modal-body{padding:1.25rem}
+.rec-item{display:flex;gap:.65rem;align-items:flex-start;padding:.65rem .8rem;border-radius:8px;margin-bottom:.5rem;background:var(--bg);border:1px solid var(--border)}
+.rec-item.high{border-left:3px solid var(--red)}
+.rec-item.medium{border-left:3px solid var(--yellow)}
+.rec-item.low{border-left:3px solid var(--green)}
+.rec-item .ri{font-size:1.15rem;flex-shrink:0;margin-top:1px}
+.rec-item .rh{font-size:.8rem;font-weight:600;margin-bottom:3px}
+.rec-item .rt{font-size:.73rem;color:var(--muted);line-height:1.45}
+.rec-no-risk{text-align:center;padding:2rem 1rem;color:var(--muted)}
+.rec-no-risk .big{font-size:2rem;margin-bottom:.5rem}
+.prob-badge{display:inline-flex;align-items:center;gap:.35rem;padding:.2rem .6rem;border-radius:20px;font-family:var(--mono);font-size:.7rem;font-weight:600;margin-top:.4rem}
+.prob-badge.high{background:rgba(239,68,68,.12);color:var(--red)}
+.prob-badge.medium{background:rgba(245,158,11,.12);color:var(--yellow)}
+.prob-badge.low{background:rgba(34,197,94,.12);color:var(--green)}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-hdr">
+  <div><h1>База клиентов</h1><p>Управление профилями клиентов банка</p></div>
+  {% if current_user and current_user.role != 'viewer' %}
+  <button class="btn btn-primary" onclick="openModal('modal-create')">+ Добавить клиента</button>
+  {% endif %}
+</div>
+
+<div class="card">
+  <!-- ── Строка фильтров ── -->
+  <div class="filter-bar">
+    <input type="text"   id="f-search"  placeholder="🔍 Поиск по имени..."  oninput="applyFilters()"/>
+    <select id="f-geo"     onchange="applyFilters()">
+      <option value="">Все страны</option>
+      <option>France</option><option>Germany</option><option>Spain</option>
+    </select>
+    <select id="f-gender"  onchange="applyFilters()">
+      <option value="">Любой пол</option>
+      <option value="Male">Мужской</option>
+      <option value="Female">Женский</option>
+    </select>
+    <select id="f-risk"    onchange="applyFilters()">
+      <option value="">Любой риск</option>
+      <option value="ВЫСОКИЙ">🔴 Высокий</option>
+      <option value="СРЕДНИЙ">🟡 Средний</option>
+      <option value="НИЗКИЙ">🟢 Низкий</option>
+      <option value="none">⚫ Без предсказания</option>
+    </select>
+    <select id="f-active"  onchange="applyFilters()">
+      <option value="">Все участники</option>
+      <option value="1">✅ Активные</option>
+      <option value="0">❌ Неактивные</option>
+    </select>
+    <select id="f-products" onchange="applyFilters()">
+      <option value="">Любое кол-во продуктов</option>
+      <option value="1">1 продукт</option>
+      <option value="2">2 продукта</option>
+      <option value="3">3 продукта</option>
+      <option value="4">4 продукта</option>
+    </select>
+    <select id="f-card" onchange="applyFilters()">
+      <option value="">Кредитная карта: любая</option>
+      <option value="1">Есть карта</option>
+      <option value="0">Нет карты</option>
+    </select>
+    <button class="btn btn-ghost btn-sm" onclick="resetFilters()">✕ Сбросить</button>
+    <button class="btn btn-ghost btn-sm" onclick="loadCustomers()" style="margin-left:auto">🔄</button>
+  </div>
+
+  <!-- ── Активные фильтры (чипсы) ── -->
+  <div class="filter-chips" id="filter-chips"></div>
+
+  <!-- ── Статистика текущей выборки ── -->
+  <div class="stats-row" id="stats-row"></div>
+
+  <!-- ── Таблица ── -->
+  <div class="tbl-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>ФИО</th>
+        <th>Страна / Пол</th>
+        <th class="sort-arrow" data-col="age"          onclick="sortBy('age')">Возраст</th>
+        <th class="sort-arrow" data-col="credit_score" onclick="sortBy('credit_score')">Кредит. рейтинг</th>
+        <th class="sort-arrow" data-col="balance"      onclick="sortBy('balance')">Баланс</th>
+        <th>Продуктов</th>
+        <th>Активный</th>
+        <th class="sort-arrow" data-col="last_risk"    onclick="sortBy('last_risk')">Последний риск</th>
+        <th>Действия</th>
+      </tr>
+    </thead>
+    <tbody id="customers-body">
+      <tr><td colspan="10" class="empty">Загрузка...</td></tr>
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<!-- ── Модал: создание ── -->
+<div class="modal-overlay" id="modal-create">
+  <div class="modal">
+    <div class="modal-title">Новый клиент <button class="modal-close" onclick="closeModal('modal-create')">✕</button></div>
+    <div class="form-row"><div class="form-group"><label>ФИО *</label><input id="c-name"/></div><div class="form-group"><label>Email</label><input id="c-email" type="email"/></div></div>
+    <div class="form-row"><div class="form-group"><label>Телефон</label><input id="c-phone"/></div><div class="form-group"><label>Номер счёта</label><input id="c-account"/></div></div>
+    <div class="form-row">
+      <div class="form-group"><label>Страна *</label><select id="c-geo"><option value="France">France</option><option value="Germany">Germany</option><option value="Spain">Spain</option></select></div>
+      <div class="form-group"><label>Пол *</label><select id="c-gender"><option value="Male">Мужской</option><option value="Female">Женский</option></select></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Возраст *</label><input id="c-age" type="number" value="35" min="18" max="100"/></div>
+      <div class="form-group"><label>Стаж (лет)</label><input id="c-tenure" type="number" value="3" min="0" max="10"/></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Кредитный рейтинг *</label><input id="c-cs" type="number" value="650" min="300" max="850"/></div>
+      <div class="form-group"><label>Баланс (€)</label><input id="c-bal" type="number" value="0" min="0"/></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Зарплата (€)</label><input id="c-sal" type="number" value="60000" min="0"/></div>
+      <div class="form-group"><label>Продуктов</label><input id="c-np" type="number" value="1" min="1" max="4"/></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Кредитная карта</label><select id="c-hcc"><option value="true">Есть</option><option value="false">Нет</option></select></div>
+      <div class="form-group"><label>Активный участник</label><select id="c-iam"><option value="true">Да</option><option value="false">Нет</option></select></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('modal-create')">Отмена</button>
+      <button class="btn btn-primary" onclick="createCustomer()">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Модал: редактирование ── -->
+<div class="modal-overlay" id="modal-edit">
+  <div class="modal">
+    <div class="modal-title">Редактировать клиента <button class="modal-close" onclick="closeModal('modal-edit')">✕</button></div>
+    <input type="hidden" id="e-id"/>
+    <div class="form-row"><div class="form-group"><label>ФИО</label><input id="e-name"/></div><div class="form-group"><label>Email</label><input id="e-email"/></div></div>
+    <div class="form-row"><div class="form-group"><label>Телефон</label><input id="e-phone"/></div><div class="form-group"><label>Счёт</label><input id="e-account"/></div></div>
+    <div class="form-row">
+      <div class="form-group"><label>Страна</label><select id="e-geo"><option value="France">France</option><option value="Germany">Germany</option><option value="Spain">Spain</option></select></div>
+      <div class="form-group"><label>Пол</label><select id="e-gender"><option value="Male">Мужской</option><option value="Female">Женский</option></select></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Возраст</label><input id="e-age" type="number" min="18" max="100"/></div>
+      <div class="form-group"><label>Стаж (лет)</label><input id="e-tenure" type="number" min="0" max="10"/></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Кредитный рейтинг</label><input id="e-cs" type="number" min="300" max="850"/></div>
+      <div class="form-group"><label>Баланс (€)</label><input id="e-bal" type="number" min="0"/></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Зарплата (€)</label><input id="e-sal" type="number" min="0"/></div>
+      <div class="form-group"><label>Продуктов</label><input id="e-np" type="number" min="1" max="4"/></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('modal-edit')">Отмена</button>
+      <button class="btn btn-primary" onclick="updateCustomer()">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Recommendations Modal -->
+<div class="rec-modal-overlay" id="rec-modal-overlay" style="display:none" onclick="if(event.target===this)closeRecs()">
+  <div class="rec-modal">
+    <div class="rec-modal-head">
+      <div>
+        <h3 id="rec-modal-name">Рекомендации</h3>
+        <div class="sub" id="rec-modal-sub"></div>
+        <div id="rec-modal-badge"></div>
+      </div>
+      <button onclick="closeRecs()" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:1.2rem;padding:.25rem">✕</button>
+    </div>
+    <div class="rec-modal-body" id="rec-modal-body">
+      <div class="empty">Загрузка...</div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const canEdit = {{ 'true' if current_user and current_user.role != 'viewer' else 'false' }};
+
+let allCustomers = [];
+let sortCol = null, sortDir = 'asc';
+
+const riskOrder = { 'ВЫСОКИЙ': 3, 'СРЕДНИЙ': 2, 'НИЗКИЙ': 1, null: 0 };
+
+// ── Load all customers once ───────────────────────────────────────────────────
+async function loadCustomers() {
+  const body = document.getElementById('customers-body');
+  body.innerHTML = '<tr><td colspan="10" class="empty">Загрузка...</td></tr>';
+  try {
+    allCustomers = await api('GET', '/api/customers/?limit=500');
+    applyFilters();
+  } catch(e) { showToast('Ошибка загрузки: ' + e.message, 'var(--red)'); }
+}
+
+// ── Apply all filters (client-side) ──────────────────────────────────────────
+function applyFilters() {
+  const search   = document.getElementById('f-search').value.toLowerCase();
+  const geo      = document.getElementById('f-geo').value;
+  const gender   = document.getElementById('f-gender').value;
+  const risk     = document.getElementById('f-risk').value;
+  const active   = document.getElementById('f-active').value;
+  const products = document.getElementById('f-products').value;
+  const card     = document.getElementById('f-card').value;
+
+  let filtered = allCustomers.filter(c => {
+    if (search   && !c.full_name.toLowerCase().includes(search))         return false;
+    if (geo      && c.geography !== geo)                                  return false;
+    if (gender   && c.gender !== gender)                                  return false;
+    if (risk === 'none' && c.last_risk)                                   return false;
+    if (risk && risk !== 'none' && c.last_risk !== risk)                  return false;
+    if (active   && String(c.is_active_member ? 1 : 0) !== active)       return false;
+    if (products && String(c.num_of_products) !== products)               return false;
+    if (card     && String(c.has_cr_card ? 1 : 0) !== card)              return false;
+    return true;
+  });
+
+  // Sort
+  if (sortCol) {
+    filtered.sort((a, b) => {
+      let va = sortCol === 'last_risk' ? (riskOrder[a.last_risk] ?? 0) : (a[sortCol] ?? 0);
+      let vb = sortCol === 'last_risk' ? (riskOrder[b.last_risk] ?? 0) : (b[sortCol] ?? 0);
+      if (typeof va === 'string') va = va.toLowerCase();
+      if (typeof vb === 'string') vb = vb.toLowerCase();
+      return sortDir === 'asc' ? (va > vb ? 1 : -1) : (va < vb ? 1 : -1);
+    });
+  }
+
+  renderTable(filtered);
+  renderChips({ search, geo, gender, risk, active, products, card });
+  renderStats(filtered);
+}
+
+// ── Sort ──────────────────────────────────────────────────────────────────────
+function sortBy(col) {
+  if (sortCol === col) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+  else { sortCol = col; sortDir = 'asc'; }
+
+  document.querySelectorAll('.sort-arrow').forEach(el => {
+    el.classList.remove('asc','desc');
+    if (el.dataset.col === col) el.classList.add(sortDir);
+  });
+  applyFilters();
+}
+
+// ── Render table ──────────────────────────────────────────────────────────────
+function renderTable(data) {
+  const body = document.getElementById('customers-body');
+  if (!data.length) {
+    body.innerHTML = '<tr><td colspan="10"><div class="empty">Клиентов не найдено. <button class="btn btn-ghost btn-sm" onclick="resetFilters()">Сбросить фильтры</button></div></td></tr>';
+    return;
+  }
+  body.innerHTML = data.map(c => {
+    const riskCls = c.last_risk === 'ВЫСОКИЙ' ? 'risk-high' : c.last_risk === 'СРЕДНИЙ' ? 'risk-mid' : c.last_risk === 'НИЗКИЙ' ? 'risk-low' : '';
+    const riskBadge = c.last_risk
+      ? `<span class="risk ${riskCls}">${c.last_risk}</span>`
+      : `<span style="color:var(--muted);font-size:.72rem">—</span>`;
+    return `<tr>
+      <td class="mono" style="color:var(--muted);font-size:.72rem">${c.id}</td>
+      <td>
+        <div style="font-weight:600">${c.full_name}</div>
+        ${c.account_number ? `<div class="mono" style="font-size:.65rem;color:var(--muted)">${c.account_number}</div>` : ''}
+      </td>
+      <td class="mono" style="font-size:.78rem">${c.geography} / ${c.gender === 'Male' ? 'М' : 'Ж'}</td>
+      <td style="text-align:center">${c.age}</td>
+      <td class="mono" style="text-align:center">
+        <span style="color:${c.credit_score >= 700 ? 'var(--green)' : c.credit_score >= 550 ? 'var(--yellow)' : 'var(--red)'}">${c.credit_score}</span>
+      </td>
+      <td class="mono" style="text-align:right">${c.balance > 0 ? c.balance.toLocaleString('ru') + ' €' : '<span style="color:var(--muted)">0 €</span>'}</td>
+      <td style="text-align:center">${'●'.repeat(c.num_of_products)}<span style="color:var(--muted);font-size:.65rem"> ×${c.num_of_products}</span></td>
+      <td style="text-align:center;font-size:.8rem">${c.is_active_member ? '<span style="color:var(--green)">✓</span>' : '<span style="color:var(--muted)">—</span>'}</td>
+      <td>${riskBadge}</td>
+      <td>
+        <div style="display:flex;gap:.35rem">
+          <a href="/predict" class="btn btn-ghost btn-sm" title="Предсказание" onclick="sessionStorage.setItem('predict_cid','${c.id}')">🎯</a>
+          ${c.last_risk ? '<button class="btn btn-ghost btn-sm" title="Рекомендации" onclick="showRecs(' + c.id + ')">💡</button>' : ''}
+          ${canEdit ? `
+          <button class="btn btn-ghost btn-sm" title="Редактировать" onclick='editCustomer(${JSON.stringify(c)})'>✏</button>
+          <button class="btn btn-danger btn-sm" title="Удалить" onclick="deleteCustomer(${c.id},'${c.full_name}')">🗑</button>` : ''}
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+// ── Chips ─────────────────────────────────────────────────────────────────────
+const chipLabels = {
+  search:   v => `🔍 "${v}"`,
+  geo:      v => `🌍 ${v}`,
+  gender:   v => v === 'Male' ? '👨 Мужской' : '👩 Женский',
+  risk:     v => v === 'none' ? '⚫ Без предсказания' : `Риск: ${v}`,
+  active:   v => v === '1' ? '✅ Активные' : '❌ Неактивные',
+  products: v => `📦 ${v} продукт${v > 1 ? 'а' : ''}`,
+  card:     v => v === '1' ? '💳 Есть карта' : '🚫 Нет карты',
+};
+
+function renderChips(filters) {
+  const container = document.getElementById('filter-chips');
+  const chips = Object.entries(filters)
+    .filter(([,v]) => v)
+    .map(([k, v]) => `<span class="chip">${chipLabels[k]?.(v) ?? v}
+      <button onclick="clearFilter('${k}')" title="Убрать фильтр">×</button>
+    </span>`);
+  container.innerHTML = chips.join('');
+}
+
+function clearFilter(key) {
+  const el = document.getElementById('f-' + key);
+  if (el) el.value = '';
+  applyFilters();
+}
+
+function resetFilters() {
+  ['f-search','f-geo','f-gender','f-risk','f-active','f-products','f-card']
+    .forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
+  sortCol = null; sortDir = 'asc';
+  document.querySelectorAll('.sort-arrow').forEach(el => el.classList.remove('asc','desc'));
+  applyFilters();
+}
+
+// ── Stats row ─────────────────────────────────────────────────────────────────
+function renderStats(data) {
+  if (!data.length) { document.getElementById('stats-row').innerHTML = ''; return; }
+  const high    = data.filter(c => c.last_risk === 'ВЫСОКИЙ').length;
+  const mid     = data.filter(c => c.last_risk === 'СРЕДНИЙ').length;
+  const low     = data.filter(c => c.last_risk === 'НИЗКИЙ').length;
+  const noRisk  = data.filter(c => !c.last_risk).length;
+  const active  = data.filter(c => c.is_active_member).length;
+  const avgAge  = Math.round(data.reduce((s,c) => s + c.age, 0) / data.length);
+  const avgCS   = Math.round(data.reduce((s,c) => s + c.credit_score, 0) / data.length);
+
+  document.getElementById('stats-row').innerHTML = `
+    <div class="stat-pill">Показано: <strong>${data.length}</strong> из <strong>${allCustomers.length}</strong></div>
+    <div class="stat-pill">🔴 Высокий: <strong style="color:var(--red)">${high}</strong></div>
+    <div class="stat-pill">🟡 Средний: <strong style="color:var(--yellow)">${mid}</strong></div>
+    <div class="stat-pill">🟢 Низкий: <strong style="color:var(--green)">${low}</strong></div>
+    ${noRisk ? `<div class="stat-pill">⚫ Без анализа: <strong>${noRisk}</strong></div>` : ''}
+    <div class="stat-pill">✅ Активных: <strong>${active}</strong></div>
+    <div class="stat-pill">Средний возраст: <strong>${avgAge} л</strong></div>
+    <div class="stat-pill">Средний рейтинг: <strong>${avgCS}</strong></div>
+  `;
+}
+
+// ── CRUD ──────────────────────────────────────────────────────────────────────
+async function createCustomer() {
+  try {
+    await api('POST', '/api/customers/', {
+      full_name:        document.getElementById('c-name').value,
+      email:            document.getElementById('c-email').value || null,
+      phone:            document.getElementById('c-phone').value || null,
+      account_number:   document.getElementById('c-account').value || null,
+      geography:        document.getElementById('c-geo').value,
+      gender:           document.getElementById('c-gender').value,
+      age:             +document.getElementById('c-age').value,
+      tenure:          +document.getElementById('c-tenure').value,
+      credit_score:    +document.getElementById('c-cs').value,
+      balance:         +document.getElementById('c-bal').value,
+      estimated_salary:+document.getElementById('c-sal').value,
+      num_of_products: +document.getElementById('c-np').value,
+      has_cr_card:      document.getElementById('c-hcc').value === 'true',
+      is_active_member: document.getElementById('c-iam').value === 'true',
+    });
+    closeModal('modal-create');
+    showToast('✅ Клиент добавлен', 'var(--green)');
+    loadCustomers();
+  } catch(e) { showToast('Ошибка: ' + e.message, 'var(--red)'); }
+}
+
+function editCustomer(c) {
+  document.getElementById('e-id').value       = c.id;
+  document.getElementById('e-name').value     = c.full_name;
+  document.getElementById('e-email').value    = c.email || '';
+  document.getElementById('e-phone').value    = c.phone || '';
+  document.getElementById('e-account').value  = c.account_number || '';
+  document.getElementById('e-geo').value      = c.geography;
+  document.getElementById('e-gender').value   = c.gender;
+  document.getElementById('e-age').value      = c.age;
+  document.getElementById('e-tenure').value   = c.tenure;
+  document.getElementById('e-cs').value       = c.credit_score;
+  document.getElementById('e-bal').value      = c.balance;
+  document.getElementById('e-sal').value      = c.estimated_salary;
+  document.getElementById('e-np').value       = c.num_of_products;
+  openModal('modal-edit');
+}
+
+async function updateCustomer() {
+  const id = document.getElementById('e-id').value;
+  try {
+    await api('PUT', `/api/customers/${id}`, {
+      full_name:        document.getElementById('e-name').value,
+      email:            document.getElementById('e-email').value || null,
+      phone:            document.getElementById('e-phone').value || null,
+      account_number:   document.getElementById('e-account').value || null,
+      geography:        document.getElementById('e-geo').value,
+      gender:           document.getElementById('e-gender').value,
+      age:             +document.getElementById('e-age').value,
+      tenure:          +document.getElementById('e-tenure').value,
+      credit_score:    +document.getElementById('e-cs').value,
+      balance:         +document.getElementById('e-bal').value,
+      estimated_salary:+document.getElementById('e-sal').value,
+      num_of_products: +document.getElementById('e-np').value,
+    });
+    closeModal('modal-edit');
+    showToast('✅ Клиент обновлён', 'var(--green)');
+    loadCustomers();
+  } catch(e) { showToast('Ошибка: ' + e.message, 'var(--red)'); }
+}
+
+async function deleteCustomer(id, name) {
+  if (!confirm(`Удалить клиента «${name}»?`)) return;
+  try {
+    await api('DELETE', `/api/customers/${id}`);
+    showToast('Клиент удалён', 'var(--yellow)');
+    loadCustomers();
+  } catch(e) { showToast('Ошибка: ' + e.message, 'var(--red)'); }
+}
+
+loadCustomers();
+
+// ── Recommendations modal ────────────────────────────────────────────────────
+function generateRecsClientSide(c) {
+  const recs = [];
+  const risk = c.last_risk || '';
+  if(risk === 'НИЗКИЙ') return [{icon:'✅',priority:'low',title:'Клиент стабилен',text:'Вероятность оттока низкая. Поддерживайте текущий уровень обслуживания.'}];
+  if(!c.is_active_member) recs.push({icon:'🔔',priority:'high',title:'Активировать участие',text:'Клиент неактивен. Предложите персональный бонус за совершение транзакций: повышенный кешбэк или бесплатное обслуживание карты.'});
+  if(c.num_of_products === 1) recs.push({icon:'📦',priority:'high',title:'Подключить дополнительный продукт',text:'Клиент использует только 1 продукт. Предложите вклад, кредитную карту или инвестиционный счёт — клиенты с 2+ продуктами уходят в 3 раза реже.'});
+  else if(c.num_of_products >= 3) recs.push({icon:'⚠️',priority:'high',title:'Проверить удовлетворённость',text:'Клиент с 3+ продуктами при высоком риске — возможны проблемы с обслуживанием. Инициируйте звонок персонального менеджера.'});
+  if(c.geography === 'Germany') recs.push({icon:'🌍',priority:'medium',title:'Региональное предложение',text:'Клиенты из Германии демонстрируют повышенный отток. Рассмотрите специальные условия по комиссиям или программу привилегий.'});
+  if(c.balance === 0) recs.push({icon:'💰',priority:'medium',title:'Предложить вклад',text:'Нулевой баланс снижает привязанность к банку. Предложите вклад с повышенной ставкой или накопительный счёт.'});
+  if(c.age >= 40 && c.age <= 60 && risk === 'ВЫСОКИЙ') recs.push({icon:'👤',priority:'medium',title:'Персональный менеджер',text:'Клиент в возрастной группе 40–60 лет с высоким риском. Назначьте персонального менеджера для обсуждения финансовых целей.'});
+  if(c.credit_score < 550) recs.push({icon:'📈',priority:'medium',title:'Программа улучшения рейтинга',text:'Низкий кредитный рейтинг ограничивает доступ к продуктам. Предложите программу «Кредитный старт» с небольшим лимитом.'});
+  return recs.slice(0, 4);
+}
+
+async function showRecs(id) {
+  const c = allCustomers.find(x => x.id === id);
+  if(!c) return;
+  document.getElementById('rec-modal-overlay').style.display = 'flex';
+  document.getElementById('rec-modal-name').textContent = c.full_name;
+  document.getElementById('rec-modal-body').innerHTML = '<div class="empty">Загрузка рекомендаций...</div>';
+
+  const riskLbl = c.last_risk || '';
+  const subMap = {
+    'ВЫСОКИЙ': '🔴 Высокий риск оттока — требуется срочное воздействие',
+    'СРЕДНИЙ':  '🟡 Средний риск оттока — рекомендуется внимание',
+    'НИЗКИЙ':   '🟢 Низкий риск оттока — клиент стабилен',
+  };
+  const clsMap = {'ВЫСОКИЙ':'high','СРЕДНИЙ':'medium','НИЗКИЙ':'low'};
+  document.getElementById('rec-modal-sub').textContent = subMap[riskLbl] || '';
+
+  // prob badge
+  const lastProb = c.last_probability;
+  const badgeEl = document.getElementById('rec-modal-badge');
+  if(lastProb != null) {
+    const cls = clsMap[riskLbl] || 'low';
+    badgeEl.innerHTML = `<span class="prob-badge ${cls}">Вероятность оттока: ${(lastProb*100).toFixed(1)}%</span>`;
+  } else {
+    badgeEl.innerHTML = '';
+  }
+
+  try {
+    const payload = {
+      CreditScore:      c.credit_score,
+      Geography:        c.geography,
+      Gender:           c.gender,
+      Age:              c.age,
+      Tenure:           c.tenure,
+      Balance:          c.balance,
+      NumOfProducts:    c.num_of_products,
+      HasCrCard:        c.has_cr_card ? 1 : 0,
+      IsActiveMember:   c.is_active_member ? 1 : 0,
+      EstimatedSalary:  c.estimated_salary,
+      customer_id:      c.id,
+    };
+
+    let recs = [];
+    // Try to get fresh recommendations via API
+    try {
+      const result = await api('POST', '/api/predictions/', payload);
+      recs = result.recommendations || [];
+      loadCustomers(); // refresh to update last_risk
+    } catch(apiErr) {
+      // Viewer role or API error — generate recommendations client-side
+      recs = generateRecsClientSide(c);
+    }
+
+    const body = document.getElementById('rec-modal-body');
+    if(!recs.length) {
+      body.innerHTML = `<div class="rec-no-risk">
+        <div class="big">✅</div>
+        <div>Клиент стабилен</div>
+        <div style="font-size:.75rem;color:var(--muted);margin-top:.35rem">Активных рекомендаций нет</div>
+      </div>`;
+      return;
+    }
+
+    body.innerHTML = recs.map(r => `
+      <div class="rec-item ${r.priority}">
+        <div class="ri">${r.icon}</div>
+        <div>
+          <div class="rh">${r.title}</div>
+          <div class="rt">${r.text}</div>
+        </div>
+      </div>`).join('') +
+      `<div style="margin-top:1rem;text-align:right">
+        <a href="/predict" class="btn btn-ghost btn-sm" onclick="sessionStorage.setItem('predict_cid','${c.id}')">Открыть полный анализ →</a>
+      </div>`;
+
+  } catch(e) {
+    document.getElementById('rec-modal-body').innerHTML =
+      `<div class="empty" style="color:var(--red)">Ошибка: ${e.message}</div>`;
+  }
+}
+
+function closeRecs() {
+  document.getElementById('rec-modal-overlay').style.display = 'none';
+}
+
+document.addEventListener('keydown', e => { if(e.key==='Escape') closeRecs(); });
+</script>
+{% endblock %}

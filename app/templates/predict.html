@@ -1,0 +1,234 @@
+{% extends "base.html" %}
+{% set active = 'predict' %}
+{% block title %}Предсказание — ChurnGuard{% endblock %}
+{% block head %}
+<style>
+.predict-layout{display:grid;grid-template-columns:1fr 380px;gap:1.5rem;align-items:start}
+.sec-title{font-family:var(--mono);font-size:.62rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:1.25rem 0 .75rem;padding-bottom:.4rem;border-bottom:1px solid var(--border)}
+.sec-title:first-of-type{margin-top:0}
+.result-panel{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:1.5rem;position:sticky;top:1.5rem}
+.prob-ring{position:relative;width:140px;height:140px;margin:1rem auto}
+.prob-ring svg{transform:rotate(-90deg)}
+.prob-ring-txt{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.prob-pct{font-size:1.8rem;font-weight:800;font-family:var(--mono);line-height:1}
+.prob-lbl{font-size:.58rem;font-family:var(--mono);letter-spacing:.12em;color:var(--muted);margin-top:3px}
+.decision-box{text-align:center;font-size:.95rem;font-weight:700;padding:.65rem;border-radius:8px;margin:1rem 0}
+.dec-stay{background:rgba(34,197,94,.1);color:var(--green)}
+.dec-leave{background:rgba(239,68,68,.1);color:var(--red)}
+.meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:.6rem;margin-top:1rem}
+.meta-item{background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:.55rem .7rem}
+.meta-key{font-family:var(--mono);font-size:.58rem;letter-spacing:.1em;color:var(--muted);text-transform:uppercase}
+.meta-val{font-size:.88rem;font-weight:700;margin-top:2px}
+.empty-result{text-align:center;padding:2rem 1rem;color:var(--muted)}
+.empty-result .big{font-size:2.5rem;margin-bottom:.75rem}
+.rec-block{margin-top:1.25rem;border-top:1px solid var(--border);padding-top:1rem}
+.rec-title{font-family:var(--mono);font-size:.58rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:.65rem}
+.rec-item{display:flex;gap:.65rem;align-items:flex-start;padding:.6rem .75rem;border-radius:8px;margin-bottom:.45rem;background:var(--bg);border:1px solid var(--border)}
+.rec-item.high{border-left:3px solid var(--red)}
+.rec-item.medium{border-left:3px solid var(--yellow)}
+.rec-item.low{border-left:3px solid var(--green)}
+.rec-icon{font-size:1.1rem;flex-shrink:0;margin-top:1px}
+.rec-body .rec-head{font-size:.78rem;font-weight:600;margin-bottom:2px}
+.rec-body .rec-text{font-size:.72rem;color:var(--muted);line-height:1.4}
+.spinner{display:none;justify-content:center;padding:2rem}
+.spinner::after{content:'';width:28px;height:28px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-hdr">
+  <div><h1>Предсказание оттока</h1><p>Анализ клиента с помощью модели CatBoost</p></div>
+</div>
+
+{% if current_user and current_user.role == 'viewer' %}
+<div class="demo-bar">🔒 Роль «Наблюдатель» — только просмотр. Для создания предсказаний нужна роль Аналитика.</div>
+{% endif %}
+
+<div class="predict-layout">
+<div class="card">
+  <div class="sec-title">Выбор клиента</div>
+  <div class="form-group">
+    <label>Клиент из базы (опционально)</label>
+    <select id="sel-customer" onchange="fillFromCustomer(this.value)">
+      <option value="">— Новый клиент / ввести вручную —</option>
+      {% for c in customer_list %}
+      <option value="{{ c.id }}"
+        data-cs="{{ c.credit_score }}" data-geo="{{ c.geography }}" data-gender="{{ c.gender }}"
+        data-age="{{ c.age }}" data-tenure="{{ c.tenure }}" data-bal="{{ c.balance }}"
+        data-np="{{ c.num_of_products }}" data-hcc="{{ '1' if c.has_cr_card else '0' }}"
+        data-iam="{{ '1' if c.is_active_member else '0' }}" data-sal="{{ c.estimated_salary }}">
+        {{ c.full_name }} ({{ c.geography }}, {{ c.age }} л)
+      </option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="sec-title">Демография</div>
+  <div class="form-row">
+    <div class="form-group"><label>Страна</label>
+      <select id="Geography"><option value="France">France</option><option value="Germany">Germany</option><option value="Spain">Spain</option></select>
+    </div>
+    <div class="form-group"><label>Пол</label>
+      <select id="Gender"><option value="Male">Мужской</option><option value="Female">Женский</option></select>
+    </div>
+  </div>
+  <div class="form-row">
+    <div class="form-group"><label>Возраст</label><input type="number" id="Age" value="35" min="18" max="100"/></div>
+    <div class="form-group"><label>Срок обслуж. (лет)</label><input type="number" id="Tenure" value="3" min="0" max="10"/></div>
+  </div>
+
+  <div class="sec-title">Финансы</div>
+  <div class="form-row">
+    <div class="form-group"><label>Кредитный рейтинг</label><input type="number" id="CreditScore" value="650" min="300" max="850"/></div>
+    <div class="form-group"><label>Баланс счёта (€)</label><input type="number" id="Balance" value="50000" min="0"/></div>
+  </div>
+  <div class="form-row">
+    <div class="form-group"><label>Зарплата (€)</label><input type="number" id="EstimatedSalary" value="60000" min="0"/></div>
+    <div class="form-group"><label>Кол-во продуктов</label><input type="number" id="NumOfProducts" value="1" min="1" max="4"/></div>
+  </div>
+
+  <div class="sec-title">Статус</div>
+  <div class="form-row">
+    <div class="form-group"><label>Кредитная карта</label>
+      <select id="HasCrCard"><option value="1">Есть</option><option value="0">Нет</option></select>
+    </div>
+    <div class="form-group"><label>Активный участник</label>
+      <select id="IsActiveMember"><option value="1">Да</option><option value="0">Нет</option></select>
+    </div>
+  </div>
+
+  <div class="form-group"><label>Примечание (опционально)</label><textarea id="notes" placeholder="Комментарий аналитика..."></textarea></div>
+
+  <div style="display:flex;gap:.75rem;flex-wrap:wrap">
+    {% if current_user and current_user.role != 'viewer' %}
+    <button class="btn btn-primary" onclick="submitPrediction()" style="flex:1">⚡ Рассчитать риск</button>
+    {% endif %}
+    <button class="btn btn-ghost" onclick="fillExample('high')">Пример ВЫС</button>
+    <button class="btn btn-ghost" onclick="fillExample('low')">Пример НИЗ</button>
+  </div>
+</div>
+
+<!-- Result panel -->
+<div class="result-panel">
+  <div class="card-title">Результат анализа</div>
+  <div id="demo-bar" class="demo-bar" style="display:none">⚠️ DEMO-режим: используется эвристика</div>
+  <div id="spinner" class="spinner"></div>
+  <div id="result-empty" class="empty-result">
+    <div class="big">🎯</div>
+    <p>Заполните форму и нажмите<br><strong>«Рассчитать риск»</strong></p>
+  </div>
+  <div id="result-content" style="display:none">
+    <div class="prob-ring">
+      <svg width="140" height="140" viewBox="0 0 140 140">
+        <circle cx="70" cy="70" r="56" fill="none" stroke="var(--border)" stroke-width="11"/>
+        <circle id="ring-c" cx="70" cy="70" r="56" fill="none" stroke="var(--accent)" stroke-width="11"
+          stroke-linecap="round" stroke-dasharray="351.86" stroke-dashoffset="351.86"
+          style="transition:stroke-dashoffset .8s ease,stroke .4s ease"/>
+      </svg>
+      <div class="prob-ring-txt">
+        <div class="prob-pct" id="r-pct">—</div>
+        <div class="prob-lbl">РИСК ОТТОКА</div>
+      </div>
+    </div>
+    <div id="r-dec" class="decision-box">—</div>
+    <div class="meta-grid">
+      <div class="meta-item"><div class="meta-key">Уровень риска</div><div class="meta-val" id="r-risk">—</div></div>
+      <div class="meta-item"><div class="meta-key">Вероятность</div><div class="meta-val" id="r-prob">—</div></div>
+      <div class="meta-item"><div class="meta-key">ID записи</div><div class="meta-val" id="r-id">—</div></div>
+      <div class="meta-item"><div class="meta-key">Аналитик</div><div class="meta-val" style="font-size:.78rem" id="r-user">—</div></div>
+    </div>
+    <div id="rec-block" class="rec-block" style="display:none">
+      <div class="rec-title">💡 Рекомендации по удержанию</div>
+      <div id="rec-list"></div>
+    </div>
+    <div style="margin-top:1rem;text-align:right">
+      <a href="/history" class="btn btn-ghost btn-sm">История →</a>
+    </div>
+  </div>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const examples = {
+  high:{CreditScore:450,Geography:'Germany',Gender:'Female',Age:45,Tenure:1,Balance:120000,NumOfProducts:1,HasCrCard:'0',IsActiveMember:'0',EstimatedSalary:50000},
+  low: {CreditScore:780,Geography:'France',Gender:'Male',Age:30,Tenure:7,Balance:0,NumOfProducts:2,HasCrCard:'1',IsActiveMember:'1',EstimatedSalary:90000}
+};
+function fillExample(k) {
+  const e=examples[k];
+  for(const [id,v] of Object.entries(e)) { const el=document.getElementById(id); if(el) el.value=v; }
+  document.getElementById('sel-customer').value='';
+}
+function fillFromCustomer(id) {
+  if(!id) return;
+  const opt = document.querySelector(`#sel-customer option[value="${id}"]`);
+  if(!opt) return;
+  const m={CreditScore:'cs',Geography:'geo',Gender:'gender',Age:'age',Tenure:'tenure',
+           Balance:'bal',NumOfProducts:'np',HasCrCard:'hcc',IsActiveMember:'iam',EstimatedSalary:'sal'};
+  for(const[fid,dk] of Object.entries(m)){
+    const el=document.getElementById(fid); if(el) el.value=opt.dataset[dk];
+  }
+}
+function setRing(p) {
+  const circ=351.86, ring=document.getElementById('ring-c');
+  ring.style.strokeDashoffset = circ*(1-p);
+  ring.style.stroke = p>=.7?'var(--red)':p>=.4?'var(--yellow)':'var(--green)';
+}
+async function submitPrediction() {
+  const payload = {
+    customer_id: document.getElementById('sel-customer').value ? +document.getElementById('sel-customer').value : null,
+    CreditScore:+document.getElementById('CreditScore').value,
+    Geography:document.getElementById('Geography').value,
+    Gender:document.getElementById('Gender').value,
+    Age:+document.getElementById('Age').value,
+    Tenure:+document.getElementById('Tenure').value,
+    Balance:+document.getElementById('Balance').value,
+    NumOfProducts:+document.getElementById('NumOfProducts').value,
+    HasCrCard:+document.getElementById('HasCrCard').value,
+    IsActiveMember:+document.getElementById('IsActiveMember').value,
+    EstimatedSalary:+document.getElementById('EstimatedSalary').value,
+    notes:document.getElementById('notes').value||null
+  };
+  document.getElementById('result-empty').style.display='none';
+  document.getElementById('result-content').style.display='none';
+  document.getElementById('spinner').style.display='flex';
+  try {
+    const data = await api('POST','/api/predictions/',payload);
+    document.getElementById('spinner').style.display='none';
+    const pct=Math.round(data.probability*100);
+    document.getElementById('r-pct').textContent=pct+'%';
+    document.getElementById('r-risk').textContent=data.risk_level;
+    document.getElementById('r-prob').textContent=(data.probability*100).toFixed(1)+'%';
+    document.getElementById('r-id').textContent='#'+data.id;
+    document.getElementById('r-user').textContent='{{ current_user.full_name if current_user else "—" }}';
+    const dec=document.getElementById('r-dec');
+    dec.textContent=data.decision;
+    dec.className='decision-box '+(data.churn?'dec-leave':'dec-stay');
+    setRing(data.probability);
+    document.getElementById('result-content').style.display='block';
+
+    // Рекомендации
+    if(data.recommendations && data.recommendations.length){
+      const list = document.getElementById('rec-list');
+      list.innerHTML = data.recommendations.map(r=>`
+        <div class="rec-item ${r.priority}">
+          <div class="rec-icon">${r.icon}</div>
+          <div class="rec-body">
+            <div class="rec-head">${r.title}</div>
+            <div class="rec-text">${r.text}</div>
+          </div>
+        </div>`).join('');
+      document.getElementById('rec-block').style.display='block';
+    }
+    fetch('/api/predictions/model-info').then(r=>r.json()).then(m=>{
+      document.getElementById('demo-bar').style.display=m.demo_mode?'block':'none';
+    });
+    showToast('✅ Сохранено в БД (#'+data.id+')','var(--green)');
+  } catch(e) {
+    document.getElementById('spinner').style.display='none';
+    document.getElementById('result-empty').style.display='block';
+    showToast('Ошибка: '+e.message,'var(--red)');
+  }
+}
+</script>
+{% endblock %}

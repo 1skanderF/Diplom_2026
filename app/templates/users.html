@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% set active = 'users' %}
+{% block title %}Пользователи — ChurnGuard{% endblock %}
+{% block content %}
+<div class="page-hdr">
+  <div><h1>Управление пользователями</h1><p>Только для администраторов</p></div>
+  <button class="btn btn-primary" onclick="openModal('modal-create-user')">+ Добавить пользователя</button>
+</div>
+
+<div class="card">
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>#</th><th>Пользователь</th><th>Email</th><th>Роль</th><th>Статус</th><th>Дата регистрации</th><th>Действия</th></tr></thead>
+    <tbody id="users-body"><tr><td colspan="7"><div class="empty">Загрузка...</div></td></tr></tbody>
+  </table>
+  </div>
+</div>
+
+<!-- Roles info -->
+<div class="g3 gap" style="margin-top:1.25rem">
+  <div class="card"><div class="card-title">🔐 Администратор</div>
+    <p style="font-size:.82rem;color:var(--muted);line-height:1.6">Полный доступ ко всем функциям системы. Управление пользователями, просмотр журнала действий, все операции с данными.</p>
+  </div>
+  <div class="card"><div class="card-title">📊 Аналитик</div>
+    <p style="font-size:.82rem;color:var(--muted);line-height:1.6">Создание предсказаний, управление клиентами, пакетная загрузка, экспорт данных. Нет доступа к управлению пользователями.</p>
+  </div>
+  <div class="card"><div class="card-title">👁 Наблюдатель</div>
+    <p style="font-size:.82rem;color:var(--muted);line-height:1.6">Только просмотр дашборда, истории предсказаний и базы клиентов. Не может создавать предсказания или изменять данные.</p>
+  </div>
+</div>
+
+<!-- Create modal -->
+<div class="modal-overlay" id="modal-create-user">
+  <div class="modal">
+    <div class="modal-title">Новый пользователь <button class="modal-close" onclick="closeModal('modal-create-user')">✕</button></div>
+    <div class="form-row">
+      <div class="form-group"><label>Логин *</label><input id="nu-username" placeholder="login123"/></div>
+      <div class="form-group"><label>ФИО *</label><input id="nu-fullname" placeholder="Иванов Иван"/></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Email *</label><input id="nu-email" type="email"/></div>
+      <div class="form-group"><label>Пароль *</label><input id="nu-password" type="password" placeholder="Минимум 6 символов"/></div>
+    </div>
+    <div class="form-group"><label>Роль</label>
+      <select id="nu-role"><option value="analyst">Аналитик</option><option value="viewer">Наблюдатель</option><option value="admin">Администратор</option></select>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('modal-create-user')">Отмена</button>
+      <button class="btn btn-primary" onclick="createUser()">Создать</button>
+    </div>
+  </div>
+</div>
+
+<!-- Edit modal -->
+<div class="modal-overlay" id="modal-edit-user">
+  <div class="modal">
+    <div class="modal-title">Редактировать пользователя <button class="modal-close" onclick="closeModal('modal-edit-user')">✕</button></div>
+    <input type="hidden" id="eu-id"/>
+    <div class="form-row">
+      <div class="form-group"><label>ФИО</label><input id="eu-fullname"/></div>
+      <div class="form-group"><label>Email</label><input id="eu-email" type="email"/></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Роль</label>
+        <select id="eu-role"><option value="analyst">Аналитик</option><option value="viewer">Наблюдатель</option><option value="admin">Администратор</option></select>
+      </div>
+      <div class="form-group"><label>Статус</label>
+        <select id="eu-active"><option value="true">Активен</option><option value="false">Отключён</option></select>
+      </div>
+    </div>
+    <div class="form-group"><label>Новый пароль (оставьте пустым, чтобы не менять)</label><input id="eu-password" type="password"/></div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('modal-edit-user')">Отмена</button>
+      <button class="btn btn-primary" onclick="updateUser()">Сохранить</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function roleBadge(r) {
+  const labels={'admin':'Администратор','analyst':'Аналитик','viewer':'Наблюдатель'};
+  return '<span class="role-badge role-'+r+'">'+(labels[r]||r)+'</span>';
+}
+
+async function loadUsers() {
+  try {
+    const data = await api('GET','/api/users/');
+    document.getElementById('users-body').innerHTML = data.map(u => {
+      const dt = new Date(u.created_at).toLocaleDateString('ru');
+      return `<tr>
+        <td class="mono" style="color:var(--muted);font-size:.72rem">${u.id}</td>
+        <td>
+          <div style="display:flex;align-items:center;gap:.5rem">
+            <div style="width:28px;height:28px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.75rem;color:#fff;flex-shrink:0">${u.full_name[0]}</div>
+            <div><div style="font-weight:600">${u.full_name}</div><div class="mono" style="font-size:.65rem;color:var(--muted)">${u.username}</div></div>
+          </div>
+        </td>
+        <td style="font-size:.8rem;color:var(--muted)">${u.email}</td>
+        <td>${roleBadge(u.role)}</td>
+        <td><span style="font-size:.75rem;color:${u.is_active?'var(--green)':'var(--red)'}">${u.is_active?'● Активен':'○ Отключён'}</span></td>
+        <td class="mono" style="font-size:.72rem;color:var(--muted)">${dt}</td>
+        <td>
+          <div style="display:flex;gap:.4rem">
+            <button class="btn btn-ghost btn-sm" onclick='editUser(${JSON.stringify(u)})'>✏</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteUser(${u.id},'${u.username}')">🗑</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+  } catch(e) { showToast('Ошибка: '+e.message,'var(--red)'); }
+}
+
+async function createUser() {
+  try {
+    await api('POST','/api/users/',{
+      username: document.getElementById('nu-username').value,
+      full_name: document.getElementById('nu-fullname').value,
+      email: document.getElementById('nu-email').value,
+      password: document.getElementById('nu-password').value,
+      role: document.getElementById('nu-role').value,
+    });
+    closeModal('modal-create-user');
+    showToast('✅ Пользователь создан','var(--green)');
+    loadUsers();
+  } catch(e) { showToast('Ошибка: '+e.message,'var(--red)'); }
+}
+
+function editUser(u) {
+  document.getElementById('eu-id').value = u.id;
+  document.getElementById('eu-fullname').value = u.full_name;
+  document.getElementById('eu-email').value = u.email;
+  document.getElementById('eu-role').value = u.role;
+  document.getElementById('eu-active').value = u.is_active ? 'true' : 'false';
+  document.getElementById('eu-password').value = '';
+  openModal('modal-edit-user');
+}
+
+async function updateUser() {
+  const id = document.getElementById('eu-id').value;
+  const pwd = document.getElementById('eu-password').value;
+  const body = {
+    full_name: document.getElementById('eu-fullname').value,
+    email: document.getElementById('eu-email').value,
+    role: document.getElementById('eu-role').value,
+    is_active: document.getElementById('eu-active').value === 'true',
+  };
+  if(pwd) body.password = pwd;
+  try {
+    await api('PUT',`/api/users/${id}`, body);
+    closeModal('modal-edit-user');
+    showToast('✅ Пользователь обновлён','var(--green)');
+    loadUsers();
+  } catch(e) { showToast('Ошибка: '+e.message,'var(--red)'); }
+}
+
+async function deleteUser(id, username) {
+  if(!confirm(`Удалить пользователя «${username}»?`)) return;
+  try {
+    await api('DELETE',`/api/users/${id}`);
+    showToast('Пользователь удалён','var(--yellow)');
+    loadUsers();
+  } catch(e) { showToast('Ошибка: '+e.message,'var(--red)'); }
+}
+
+loadUsers();
+</script>
+{% endblock %}

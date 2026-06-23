@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% set active = 'batch' %}
+{% block title %}Пакетная загрузка — ChurnGuard{% endblock %}
+{% block head %}
+<style>
+.drop-zone{border:2px dashed var(--border);border-radius:10px;padding:3rem;text-align:center;cursor:pointer;transition:all .2s;color:var(--muted)}
+.drop-zone:hover,.drop-zone.drag{border-color:var(--accent);background:rgba(99,102,241,.05);color:var(--text)}
+.drop-zone .icon{font-size:2.5rem;margin-bottom:.75rem}
+.result-row{display:flex;align-items:center;gap:.75rem;padding:.5rem .75rem;border-radius:7px;margin-bottom:.4rem;font-size:.82rem}
+.result-row.ok{background:rgba(34,197,94,.06)}
+.result-row.err{background:rgba(239,68,68,.06)}
+.progress-bar{height:6px;background:var(--border);border-radius:3px;overflow:hidden;margin:1rem 0}
+.progress-fill{height:100%;background:var(--accent);border-radius:3px;transition:width .4s}
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-hdr">
+  <div><h1>Пакетная загрузка</h1><p>Анализ нескольких клиентов из CSV-файла за раз</p></div>
+</div>
+
+<div class="g2 gap" style="align-items:start">
+<div>
+  <div class="card gap">
+    <div class="card-title">Загрузить CSV файл</div>
+    {% if current_user and current_user.role == 'viewer' %}
+    <div class="demo-bar">🔒 Только для аналитиков и администраторов</div>
+    {% else %}
+    <div class="drop-zone" id="drop-zone" onclick="document.getElementById('file-input').click()">
+      <div class="icon">📂</div>
+      <div style="font-weight:600;margin-bottom:.3rem">Перетащите CSV или нажмите для выбора</div>
+      <div style="font-size:.75rem">Максимум 10 000 строк</div>
+    </div>
+    <input type="file" id="file-input" accept=".csv" style="display:none" onchange="handleFile(this.files[0])"/>
+    <div id="file-info" style="display:none;margin-top:.75rem">
+      <div style="display:flex;align-items:center;gap:.75rem;background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:.65rem .9rem">
+        <span style="font-size:1.2rem">📄</span>
+        <div>
+          <div style="font-weight:600;font-size:.85rem" id="file-name">—</div>
+          <div style="font-size:.7rem;color:var(--muted)" id="file-size">—</div>
+        </div>
+        <button class="btn btn-primary" style="margin-left:auto" onclick="uploadFile()">⚡ Запустить анализ</button>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="card" id="results-card" style="display:none">
+    <div class="card-title">Результаты обработки</div>
+    <div class="progress-bar"><div class="progress-fill" id="progress-fill" style="width:0%"></div></div>
+    <div style="display:flex;gap:1rem;margin-bottom:1rem;font-family:var(--mono);font-size:.78rem">
+      <span>Всего: <strong id="r-total">0</strong></span>
+      <span style="color:var(--green)">✅ Успешно: <strong id="r-ok">0</strong></span>
+      <span style="color:var(--red)">❌ Ошибок: <strong id="r-err">0</strong></span>
+    </div>
+    <div id="results-list" style="max-height:300px;overflow-y:auto"></div>
+    <div style="margin-top:.75rem">
+      <a href="/history" class="btn btn-ghost btn-sm">📋 Смотреть в истории →</a>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">Формат CSV файла</div>
+  <p style="font-size:.82rem;color:var(--muted);margin-bottom:1rem">Первая строка — заголовки. Кодировка UTF-8.</p>
+  <div style="background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:1rem;font-family:var(--mono);font-size:.72rem;line-height:1.8;overflow-x:auto;white-space:pre">full_name,CreditScore,Geography,Gender,Age,Tenure,Balance,NumOfProducts,HasCrCard,IsActiveMember,EstimatedSalary
+Иван Петров,650,France,Male,35,3,50000,1,1,1,60000
+Анна Мюллер,450,Germany,Female,45,1,120000,1,0,0,50000
+Carlos Garcia,780,Spain,Male,28,7,0,2,1,1,85000</div>
+  <div style="margin-top:1rem;display:flex;gap:.75rem">
+    <a href="#" onclick="downloadSample()" class="btn btn-ghost btn-sm">⬇ Скачать шаблон</a>
+  </div>
+  <div style="margin-top:1.25rem">
+    <div class="card-title">Допустимые значения</div>
+    <table style="font-size:.78rem">
+      <thead><tr><th>Поле</th><th>Тип</th><th>Значения</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">Geography</td><td>Строка</td><td>France, Germany, Spain</td></tr>
+        <tr><td class="mono">Gender</td><td>Строка</td><td>Male, Female</td></tr>
+        <tr><td class="mono">CreditScore</td><td>Целое</td><td>300–850</td></tr>
+        <tr><td class="mono">Age</td><td>Целое</td><td>18–100</td></tr>
+        <tr><td class="mono">Tenure</td><td>Целое</td><td>0–10</td></tr>
+        <tr><td class="mono">NumOfProducts</td><td>Целое</td><td>1–4</td></tr>
+        <tr><td class="mono">HasCrCard</td><td>0 или 1</td><td>0=Нет, 1=Да</td></tr>
+        <tr><td class="mono">IsActiveMember</td><td>0 или 1</td><td>0=Нет, 1=Да</td></tr>
+        <tr><td class="mono">Balance</td><td>Число</td><td>≥ 0</td></tr>
+        <tr><td class="mono">EstimatedSalary</td><td>Число</td><td>≥ 0</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let selectedFile = null;
+
+const dz = document.getElementById('drop-zone');
+if(dz) {
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+  dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); handleFile(e.dataTransfer.files[0]); });
+}
+
+function handleFile(file) {
+  if(!file || !file.name.endsWith('.csv')) { showToast('Только CSV файлы','var(--red)'); return; }
+  selectedFile = file;
+  document.getElementById('file-name').textContent = file.name;
+  document.getElementById('file-size').textContent = (file.size/1024).toFixed(1) + ' КБ';
+  document.getElementById('file-info').style.display = 'block';
+}
+
+async function uploadFile() {
+  if(!selectedFile) return;
+  const fd = new FormData();
+  fd.append('file', selectedFile);
+
+  document.getElementById('results-card').style.display = 'block';
+  document.getElementById('progress-fill').style.width = '30%';
+  document.getElementById('results-list').innerHTML = '<div style="color:var(--muted);font-size:.82rem;padding:.5rem">Обработка...</div>';
+
+  try {
+    const r = await fetch('/api/predictions/batch', { method:'POST', body:fd, credentials:'include' });
+    const data = await r.json();
+    if(!r.ok) throw new Error(data.detail||'Ошибка сервера');
+
+    document.getElementById('progress-fill').style.width = '100%';
+    document.getElementById('r-total').textContent = data.total;
+    document.getElementById('r-ok').textContent = data.saved;
+    document.getElementById('r-err').textContent = data.failed;
+
+    document.getElementById('results-list').innerHTML = data.results.map(row =>
+      `<div class="result-row ${row.status}">
+        <span style="color:var(--muted);font-family:var(--mono);font-size:.7rem">Стр.${row.row}</span>
+        <span style="flex:1">${row.name}</span>
+        ${row.status==='ok'
+          ? `<span class="risk risk-${row.risk_level==='ВЫСОКИЙ'?'high':row.risk_level==='СРЕДНИЙ'?'mid':'low'}">${row.risk_level}</span>
+             <span class="mono" style="font-size:.75rem">${(row.probability*100).toFixed(1)}%</span>`
+          : `<span style="color:var(--red);font-size:.75rem">${row.error}</span>`}
+      </div>`).join('');
+
+    showToast(`✅ Обработано: ${data.saved} из ${data.total}`,'var(--green)');
+  } catch(e) {
+    document.getElementById('progress-fill').style.width = '0%';
+    showToast('Ошибка: '+e.message,'var(--red)');
+  }
+}
+
+function downloadSample() {
+  const csv = `full_name,CreditScore,Geography,Gender,Age,Tenure,Balance,NumOfProducts,HasCrCard,IsActiveMember,EstimatedSalary
+Иван Петров,650,France,Male,35,3,50000,1,1,1,60000
+Анна Мюллер,450,Germany,Female,45,1,120000,1,0,0,50000
+Carlos Garcia,780,Spain,Male,28,7,0,2,1,1,85000
+Marie Dupont,720,France,Female,32,5,30000,2,1,1,70000
+Hans Weber,520,Germany,Male,58,2,95000,1,1,0,45000`;
+  const blob = new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'churn_sample.csv';
+  a.click();
+}
+</script>
+{% endblock %}

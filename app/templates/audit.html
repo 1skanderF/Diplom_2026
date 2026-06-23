@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% set active = 'audit' %}
+{% block title %}Журнал действий — ChurnGuard{% endblock %}
+{% block content %}
+<div class="page-hdr">
+  <div><h1>Журнал действий</h1><p>Все действия пользователей в системе</p></div>
+  <button class="btn btn-ghost" onclick="loadAudit()">🔄 Обновить</button>
+</div>
+
+<div class="card gap">
+  <div class="search-bar">
+    <select id="action-filter" onchange="loadAudit()" style="max-width:200px">
+      <option value="">Все действия</option>
+      <option value="LOGIN">Вход в систему</option>
+      <option value="PREDICT">Предсказание</option>
+      <option value="BATCH_PREDICT">Пакетный анализ</option>
+      <option value="CREATE_CUSTOMER">Создание клиента</option>
+      <option value="UPDATE_CUSTOMER">Изменение клиента</option>
+      <option value="DELETE_CUSTOMER">Удаление клиента</option>
+      <option value="CREATE_USER">Создание пользователя</option>
+      <option value="UPDATE_USER">Изменение пользователя</option>
+      <option value="DELETE_USER">Удаление пользователя</option>
+      <option value="EXPORT_CSV">Экспорт CSV</option>
+      <option value="EXPORT_XLSX">Экспорт Excel</option>
+    </select>
+    <span id="audit-count" style="margin-left:auto;font-family:var(--mono);font-size:.72rem;color:var(--muted)"></span>
+  </div>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>#</th><th>Пользователь</th><th>Действие</th><th>Объект</th><th>Детали</th><th>IP</th><th>Дата и время</th></tr></thead>
+    <tbody id="audit-body"><tr><td colspan="7"><div class="empty">Загрузка...</div></td></tr></tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const actionLabels = {
+  LOGIN:'🔑 Вход',PREDICT:'🎯 Предсказание',BATCH_PREDICT:'📂 Пакетный анализ',
+  CREATE_CUSTOMER:'➕ Создание клиента',UPDATE_CUSTOMER:'✏ Изм. клиента',DELETE_CUSTOMER:'🗑 Удаление клиента',
+  CREATE_USER:'👤 Создание польз.',UPDATE_USER:'✏ Изм. польз.',DELETE_USER:'🗑 Удаление польз.',
+  EXPORT_CSV:'⬇ Экспорт CSV',EXPORT_XLSX:'⬇ Экспорт Excel',
+};
+
+async function loadAudit() {
+  const action = document.getElementById('action-filter').value;
+  let url = '/api/audit/?limit=200';
+  if(action) url += `&action=${action}`;
+  const body = document.getElementById('audit-body');
+  try {
+    const data = await api('GET', url);
+    document.getElementById('audit-count').textContent = `Записей: ${data.length}`;
+    if(!data.length) { body.innerHTML='<tr><td colspan="7"><div class="empty">Нет записей</div></td></tr>'; return; }
+    body.innerHTML = data.map(log => {
+      const dt = new Date(log.created_at).toLocaleString('ru',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+      const actionLabel = actionLabels[log.action] || log.action;
+      return `<tr>
+        <td class="mono" style="color:var(--muted);font-size:.7rem">${log.id}</td>
+        <td style="font-size:.82rem;font-weight:500">${log.username||'система'}</td>
+        <td style="font-size:.8rem">${actionLabel}</td>
+        <td class="mono" style="font-size:.72rem;color:var(--muted)">${log.entity||''}${log.entity_id?' #'+log.entity_id:''}</td>
+        <td style="font-size:.78rem;color:var(--muted);max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${log.detail||''}">${log.detail||'—'}</td>
+        <td class="mono" style="font-size:.7rem;color:var(--muted)">${log.ip_address||'—'}</td>
+        <td class="mono" style="font-size:.7rem;color:var(--muted)">${dt}</td>
+      </tr>`;
+    }).join('');
+  } catch(e) { showToast('Ошибка: '+e.message,'var(--red)'); }
+}
+
+loadAudit();
+</script>
+{% endblock %}

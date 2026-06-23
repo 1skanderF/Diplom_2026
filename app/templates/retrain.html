@@ -1,0 +1,330 @@
+{% extends "base.html" %}
+{% set active = 'retrain' %}
+{% block title %}Дообучение модели — ChurnGuard{% endblock %}
+
+{% block head %}
+<style>
+.upload-zone{border:2px dashed var(--border);border-radius:var(--radius);padding:2.5rem;text-align:center;cursor:pointer;transition:.2s;background:var(--bg)}
+.upload-zone:hover,.upload-zone.drag{border-color:var(--accent);background:rgba(99,102,241,.04)}
+.upload-zone .uz-icon{font-size:2.5rem;margin-bottom:.75rem}
+.upload-zone .uz-title{font-weight:600;margin-bottom:.35rem}
+.upload-zone .uz-sub{font-size:.78rem;color:var(--muted)}
+.progress-wrap{margin-top:1rem}
+.progress-bar{height:8px;background:var(--border);border-radius:4px;overflow:hidden;margin:8px 0}
+.progress-fill{height:100%;background:var(--accent);border-radius:4px;transition:width .4s ease}
+.progress-msg{font-size:.78rem;color:var(--muted);font-family:var(--mono)}
+.metric-compare{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-top:1rem}
+.metric-col{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:1rem}
+.metric-col h4{font-family:var(--mono);font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:.75rem}
+.metric-row{display:flex;justify-content:space-between;align-items:center;padding:.3rem 0;border-bottom:1px solid var(--border);font-size:.82rem}
+.metric-row:last-child{border-bottom:none}
+.metric-row .mk{color:var(--muted)}
+.metric-row .mv{font-family:var(--mono);font-weight:600}
+.mv.better{color:var(--green)}
+.mv.worse{color:var(--red)}
+.mv.same{color:var(--muted)}
+.step-list{counter-reset:steps;list-style:none;display:flex;flex-direction:column;gap:.5rem}
+.step-list li{counter-increment:steps;display:flex;align-items:flex-start;gap:.75rem;font-size:.82rem;color:var(--muted)}
+.step-list li::before{content:counter(steps);min-width:22px;height:22px;border-radius:50%;background:var(--border);display:flex;align-items:center;justify-content:center;font-size:.7rem;font-family:var(--mono);flex-shrink:0;margin-top:1px}
+.step-list li.done{color:var(--green)}.step-list li.done::before{background:var(--green);color:#fff}
+.step-list li.active{color:var(--text)}.step-list li.active::before{background:var(--accent);color:#fff}
+.activate-banner{background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.25);border-radius:var(--radius);padding:1.25rem;margin-top:1rem;display:flex;justify-content:space-between;align-items:center}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem}
+@media(max-width:900px){.cols,.metric-compare{grid-template-columns:1fr}}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-hdr">
+  <div>
+    <h1>Дообучение модели</h1>
+    <p>Загрузите новые данные банка для переобучения модели CatBoost</p>
+  </div>
+</div>
+
+<div class="cols">
+
+<!-- LEFT: upload + progress -->
+<div>
+  <div class="card gap">
+    <div class="card-title">Загрузка данных для обучения</div>
+
+    <div class="upload-zone" id="drop-zone" onclick="document.getElementById('csv-input').click()"
+         ondragover="ev.preventDefault();this.classList.add('drag')" ondragleave="this.classList.remove('drag')"
+         ondrop="handleDrop(event)">
+      <div class="uz-icon">📁</div>
+      <div class="uz-title">Перетащите CSV-файл или кликните</div>
+      <div class="uz-sub">Файл должен содержать колонки клиентов + колонку <code>Exited</code></div>
+    </div>
+    <input type="file" id="csv-input" accept=".csv" style="display:none" onchange="handleFile(this.files[0])"/>
+
+    <div id="file-info" style="display:none;margin-top:.75rem" class="progress-msg"></div>
+
+    <div style="margin-top:.75rem;display:flex;gap:.75rem">
+      <button class="btn btn-primary" id="btn-start" onclick="startRetrain()" disabled>
+        🚀 Запустить обучение
+      </button>
+      <button class="btn btn-ghost btn-sm" onclick="downloadTemplate()">⬇ Шаблон CSV</button>
+    </div>
+  </div>
+
+  <!-- Progress -->
+  <div class="card gap" id="progress-card" style="display:none">
+    <div class="card-title">Прогресс обучения</div>
+    <div class="progress-wrap">
+      <div class="progress-bar"><div class="progress-fill" id="p-bar" style="width:0%"></div></div>
+      <div class="progress-msg" id="p-msg">Ожидание...</div>
+    </div>
+    <ul class="step-list" id="step-list">
+      <li id="s1">Загрузка и валидация данных</li>
+      <li id="s2">Предобработка и кодирование признаков</li>
+      <li id="s3">Разбивка на train/test (80/20)</li>
+      <li id="s4">Масштабирование StandardScaler</li>
+      <li id="s5">Обучение CatBoost (500 итераций)</li>
+      <li id="s6">Оценка метрик качества</li>
+      <li id="s7">Сохранение новой модели</li>
+    </ul>
+  </div>
+
+  <!-- Activate banner -->
+  <div class="activate-banner" id="activate-banner" style="display:none">
+    <div>
+      <div style="font-weight:600;margin-bottom:.25rem">✅ Новая модель готова к активации</div>
+      <div style="font-size:.78rem;color:var(--muted)">После активации все новые предсказания будут использовать новую модель</div>
+    </div>
+    <button class="btn btn-success" onclick="activateModel()">⚡ Активировать</button>
+  </div>
+</div>
+
+<!-- RIGHT: instructions + metrics -->
+<div>
+  <div class="card gap">
+    <div class="card-title">Требования к CSV-файлу</div>
+    <p style="font-size:.82rem;color:var(--muted);margin-bottom:.75rem">Файл должен содержать следующие колонки:</p>
+    <div style="font-family:var(--mono);font-size:.72rem;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:.75rem;line-height:1.9">
+      CreditScore, Geography, Gender, Age, Tenure,<br>
+      Balance, NumOfProducts, HasCrCard,<br>
+      IsActiveMember, EstimatedSalary, <strong style="color:var(--accent)">Exited</strong>
+    </div>
+    <p style="font-size:.75rem;color:var(--muted);margin-top:.5rem">
+      Колонка <code>Exited</code> — целевая переменная: 1 (ушёл), 0 (остался).<br>
+      Минимум 100 строк, рекомендуется 1000+.
+    </p>
+  </div>
+
+  <div class="card gap" id="metrics-card" style="display:none">
+    <div class="card-title">Сравнение метрик</div>
+    <div class="metric-compare">
+      <div class="metric-col">
+        <h4>Старая модель</h4>
+        <div id="old-metrics"><div style="color:var(--muted);font-size:.78rem">Нет данных</div></div>
+      </div>
+      <div class="metric-col" style="border-color:var(--accent)">
+        <h4 style="color:var(--accent)">Новая модель</h4>
+        <div id="new-metrics"></div>
+      </div>
+    </div>
+    <div id="metrics-verdict" style="font-size:.78rem;color:var(--muted);margin-top:.75rem;padding:.5rem .75rem;background:var(--bg);border-radius:6px;border:1px solid var(--border)"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Как это работает</div>
+    <ol class="step-list">
+      <li class="done">Загрузите CSV с размеченными данными клиентов вашего банка</li>
+      <li class="done">Система автоматически выполнит предобработку по той же схеме что и базовая модель</li>
+      <li class="done">CatBoost обучится на новых данных с теми же гиперпараметрами</li>
+      <li class="done">Вы увидите сравнение метрик старой и новой модели</li>
+      <li class="done">Если новая модель лучше — нажмите «Активировать»</li>
+    </ol>
+  </div>
+</div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let selectedFile = null;
+let pollInterval = null;
+
+function handleDrop(ev) {
+  ev.preventDefault();
+  document.getElementById('drop-zone').classList.remove('drag');
+  const f = ev.dataTransfer.files[0];
+  if(f) handleFile(f);
+}
+
+function handleFile(f) {
+  if(!f || !f.name.endsWith('.csv')) { showToast('Выберите CSV-файл', 'var(--red)'); return; }
+  selectedFile = f;
+  const info = document.getElementById('file-info');
+  info.style.display = 'block';
+  info.textContent = `📄 ${f.name}  (${(f.size/1024).toFixed(1)} KB)`;
+  document.getElementById('btn-start').disabled = false;
+}
+
+function downloadTemplate() {
+  const header = 'CreditScore,Geography,Gender,Age,Tenure,Balance,NumOfProducts,HasCrCard,IsActiveMember,EstimatedSalary,Exited\n';
+  const rows = [
+    '620,France,Female,42,3,0,1,1,0,101000,1',
+    '780,Spain,Male,30,7,85000,2,1,1,95000,0',
+    '500,Germany,Female,50,2,120000,1,0,0,60000,1',
+    '700,France,Male,25,5,0,2,1,1,80000,0',
+  ].join('\n');
+  const blob = new Blob([header+rows], {type:'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'retrain_template.csv';
+  a.click();
+}
+
+async function startRetrain() {
+  if(!selectedFile) return;
+  const fd = new FormData();
+  fd.append('file', selectedFile);
+
+  document.getElementById('btn-start').disabled = true;
+  document.getElementById('progress-card').style.display = 'block';
+  document.getElementById('activate-banner').style.display = 'none';
+  document.getElementById('metrics-card').style.display = 'none';
+
+  try {
+    const r = await fetch('/api/retrain/start', {method:'POST', body: fd});
+    if(!r.ok) { const e = await r.json(); throw new Error(e.detail); }
+    pollStatus();
+  } catch(e) {
+    showToast('Ошибка: ' + e.message, 'var(--red)');
+    document.getElementById('btn-start').disabled = false;
+  }
+}
+
+function pollStatus() {
+  if(pollInterval) clearInterval(pollInterval);
+  pollInterval = setInterval(async () => {
+    try {
+      const r = await api('GET', '/api/retrain/status');
+      updateProgress(r);
+      if(r.state === 'done' || r.state === 'error' || r.state === 'idle') {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+    } catch(e) {}
+  }, 800);
+}
+
+function updateProgress(s) {
+  const pct = s.progress || 0;
+  document.getElementById('p-bar').style.width = pct + '%';
+  document.getElementById('p-msg').textContent = s.message || '';
+
+  // Update step highlights
+  const steps = ['s1','s2','s3','s4','s5','s6','s7'];
+  const thresholds = [5, 15, 25, 35, 45, 80, 90];
+  steps.forEach((id, i) => {
+    const el = document.getElementById(id);
+    if(!el) return;
+    el.className = '';
+    if(pct > thresholds[i]) el.classList.add('done');
+    else if(pct >= thresholds[i]) el.classList.add('active');
+  });
+
+  if(s.state === 'done' && s.metrics) {
+    showMetrics(s.metrics);
+    document.getElementById('activate-banner').style.display = 'flex';
+    showToast('✅ Обучение завершено!', 'var(--green)');
+    document.getElementById('btn-start').disabled = false;
+  }
+
+  if(s.state === 'error') {
+    showToast('Ошибка: ' + (s.error || 'неизвестная'), 'var(--red)');
+    document.getElementById('p-msg').style.color = 'var(--red)';
+    document.getElementById('p-msg').textContent = '❌ ' + (s.error || 'Ошибка обучения');
+    document.getElementById('btn-start').disabled = false;
+  }
+}
+
+function showMetrics(metrics) {
+  const m = metrics;
+  const keys = ['roc_auc','f1','recall','precision','accuracy'];
+  const labels = {'roc_auc':'ROC-AUC','f1':'F1-мера','recall':'Recall','precision':'Precision','accuracy':'Accuracy'};
+
+  function renderMetrics(data, el) {
+    if(!data) { el.innerHTML = '<div style="color:var(--muted);font-size:.78rem">Нет данных</div>'; return; }
+    el.innerHTML = keys.map(k => `
+      <div class="metric-row">
+        <span class="mk">${labels[k]}</span>
+        <span class="mv">${(data[k]||0).toFixed(4)}</span>
+      </div>`).join('');
+    if(data.train_size) {
+      el.innerHTML += `<div class="metric-row" style="margin-top:.5rem">
+        <span class="mk">Train/Test</span>
+        <span class="mv" style="font-size:.7rem">${data.train_size}/${data.test_size}</span></div>`;
+    }
+  }
+
+  renderMetrics(m.old, document.getElementById('old-metrics'));
+  
+  const newEl = document.getElementById('new-metrics');
+  if(m.new) {
+    newEl.innerHTML = keys.map(k => {
+      const nv = m.new[k]||0, ov = m.old ? (m.old[k]||0) : null;
+      let cls = 'same', arrow = '';
+      if(ov !== null) {
+        if(nv > ov + 0.001) { cls='better'; arrow=' ↑'; }
+        else if(nv < ov - 0.001) { cls='worse'; arrow=' ↓'; }
+      }
+      return `<div class="metric-row">
+        <span class="mk">${labels[k]}</span>
+        <span class="mv ${cls}">${nv.toFixed(4)}${arrow}</span>
+      </div>`;
+    }).join('');
+    if(m.new.train_size) {
+      newEl.innerHTML += `<div class="metric-row" style="margin-top:.5rem">
+        <span class="mk">Train/Test</span>
+        <span class="mv" style="font-size:.7rem">${m.new.train_size}/${m.new.test_size}</span></div>`;
+    }
+  }
+
+  // Verdict
+  let verdict = '';
+  if(m.old && m.new) {
+    const auc_delta = ((m.new.roc_auc||0) - (m.old.roc_auc||0));
+    if(auc_delta > 0.01) verdict = `✅ Новая модель лучше на ${(auc_delta*100).toFixed(2)}% по ROC-AUC. Рекомендуется активировать.`;
+    else if(auc_delta < -0.01) verdict = `⚠️ Новая модель хуже на ${(-auc_delta*100).toFixed(2)}% по ROC-AUC. Рекомендуется не активировать.`;
+    else verdict = `→ Качество моделей сопоставимо. Новая модель обучена на актуальных данных.`;
+  } else {
+    verdict = '→ Новая модель готова. Старая модель использовалась в демо-режиме.';
+  }
+  document.getElementById('metrics-verdict').textContent = verdict;
+  document.getElementById('metrics-card').style.display = 'block';
+}
+
+async function activateModel() {
+  try {
+    const r = await api('POST', '/api/retrain/activate');
+    showToast('⚡ ' + r.message, 'var(--green)');
+    document.getElementById('activate-banner').style.display = 'none';
+    await api('POST', '/api/retrain/reset');
+    document.getElementById('progress-card').style.display = 'none';
+    document.getElementById('p-bar').style.width = '0%';
+  } catch(e) { showToast('Ошибка активации: ' + e.message, 'var(--red)'); }
+}
+
+// Check if retrain is already running on load
+(async () => {
+  try {
+    const s = await api('GET', '/api/retrain/status');
+    if(s.state === 'running') {
+      document.getElementById('progress-card').style.display = 'block';
+      pollStatus();
+    } else if(s.state === 'done' && s.metrics) {
+      document.getElementById('progress-card').style.display = 'block';
+      document.getElementById('p-bar').style.width = '100%';
+      document.getElementById('p-msg').textContent = s.message;
+      showMetrics(s.metrics);
+      document.getElementById('activate-banner').style.display = 'flex';
+    }
+  } catch(e) {}
+})();
+</script>
+{% endblock %}

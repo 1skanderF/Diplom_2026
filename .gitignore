@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+env/
+
+# База данных (не заливать в git)
+*.db
+*.sqlite
+
+# Переменные окружения
+.env
+.env.local
+
+# Модели ML (большие файлы — хранить отдельно)
+outputs/*.pkl
+outputs/active_model.json
+outputs/new_*.pkl
+outputs/backup_*.pkl
+
+# OS
+.DS_Store
+Thumbs.db

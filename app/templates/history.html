@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% set active = 'history' %}
+{% block title %}История — ChurnGuard{% endblock %}
+{% block content %}
+<div class="page-hdr">
+  <div><h1>История предсказаний</h1><p>Все записи из базы данных</p></div>
+  <div style="display:flex;gap:.75rem">
+    <a href="/api/predictions/export/csv" class="btn btn-ghost">⬇ CSV</a>
+    <a href="/api/predictions/export/xlsx" class="btn btn-success">⬇ Excel</a>
+  </div>
+</div>
+<div class="card">
+  <div class="search-bar">
+    <select id="risk-filter" onchange="loadHistory()" style="max-width:160px">
+      <option value="">Все риски</option>
+      <option value="ВЫСОКИЙ">🔴 Высокий</option>
+      <option value="СРЕДНИЙ">🟡 Средний</option>
+      <option value="НИЗКИЙ">🟢 Низкий</option>
+    </select>
+    <label style="display:flex;align-items:center;gap:.4rem;font-family:var(--font);font-size:.82rem;color:var(--muted);text-transform:none;letter-spacing:0">
+      <input type="checkbox" id="churn-only" onchange="loadHistory()" style="width:auto"/> Только уходящие
+    </label>
+    <button class="btn btn-ghost btn-sm" onclick="loadHistory()">🔄 Обновить</button>
+    <span id="count-lbl" style="margin-left:auto;font-family:var(--mono);font-size:.72rem;color:var(--muted)"></span>
+  </div>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>#</th><th>Клиент</th><th>Страна</th><th>Возраст</th><th>Вероятность</th><th>Риск</th><th>Решение</th><th>Аналитик</th><th>Дата</th><th></th></tr></thead>
+    <tbody id="hist-body"><tr><td colspan="10"><div class="empty">Загрузка...</div></td></tr></tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const canEdit = {{ 'true' if current_user and current_user.role != 'viewer' else 'false' }};
+
+async function loadHistory() {
+  const risk = document.getElementById('risk-filter').value;
+  const churn = document.getElementById('churn-only').checked;
+  let url = '/api/predictions/?limit=200';
+  if(risk) url += `&risk_level=${risk}`;
+  if(churn) url += '&churn_only=true';
+  const body = document.getElementById('hist-body');
+  try {
+    const data = await api('GET', url);
+    document.getElementById('count-lbl').textContent = `Записей: ${data.length}`;
+    if(!data.length) { body.innerHTML='<tr><td colspan="10"><div class="empty">Нет записей</div></td></tr>'; return; }
+    body.innerHTML = data.map(p => {
+      const pct = (p.probability*100).toFixed(1);
+      const riskCls = p.risk_level==='ВЫСОКИЙ'?'risk-high':p.risk_level==='СРЕДНИЙ'?'risk-mid':'risk-low';
+      const probColor = p.probability>=.7?'var(--red)':p.probability>=.4?'var(--yellow)':'var(--green)';
+      const dt = new Date(p.created_at).toLocaleString('ru',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+      return `<tr id="pr-${p.id}">
+        <td class="mono" style="color:var(--muted);font-size:.72rem">${p.id}</td>
+        <td style="font-size:.82rem">${p.customer_name||'—'}</td>
+        <td class="mono" style="font-size:.78rem">${p.geography}</td>
+        <td>${p.age}</td>
+        <td>
+          <div style="display:flex;align-items:center;gap:.4rem">
+            <div style="width:50px;height:5px;background:var(--border);border-radius:3px;overflow:hidden">
+              <div style="width:${Math.round(p.probability*100)}%;height:100%;background:${probColor};border-radius:3px"></div>
+            </div>
+            <span class="mono" style="font-size:.78rem;color:${probColor}">${pct}%</span>
+          </div>
+        </td>
+        <td><span class="risk ${riskCls}">${p.risk_level}</span></td>
+        <td style="font-size:.78rem">${p.churn?'⚠ Уйдёт':'✓ Останется'}</td>
+        <td style="font-size:.78rem;color:var(--muted)">${p.analyst_name||'—'}</td>
+        <td class="mono" style="font-size:.7rem;color:var(--muted)">${dt}</td>
+        <td>${canEdit?`<button class="btn btn-danger btn-sm" onclick="delPred(${p.id})">🗑</button>`:''}</td>
+      </tr>`;
+    }).join('');
+  } catch(e) { showToast('Ошибка: '+e.message,'var(--red)'); }
+}
+
+async function delPred(id) {
+  if(!confirm(`Удалить запись #${id}?`)) return;
+  try {
+    await api('DELETE',`/api/predictions/${id}`);
+    document.getElementById('pr-'+id)?.remove();
+    showToast('Запись удалена','var(--yellow)');
+  } catch(e) { showToast('Ошибка: '+e.message,'var(--red)'); }
+}
+
+loadHistory();
+</script>
+{% endblock %}

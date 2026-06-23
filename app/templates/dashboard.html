@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% set active = 'dashboard' %}
+{% block title %}Дашборд — ChurnGuard{% endblock %}
+{% block head %}
+<style>
+.bar-row{display:flex;align-items:center;gap:.75rem;margin-bottom:.75rem}
+.bar-label{font-family:var(--mono);font-size:.68rem;color:var(--muted);width:85px;flex-shrink:0}
+.bar-track{flex:1;height:7px;background:var(--border);border-radius:4px;overflow:hidden}
+.bar-fill{height:100%;border-radius:4px;transition:width 1s ease}
+.bar-val{font-family:var(--mono);font-size:.72rem;color:var(--text);width:36px;text-align:right;flex-shrink:0}
+.prob-spark{display:inline-block;width:48px;height:6px;background:var(--border);border-radius:3px;overflow:hidden;vertical-align:middle;margin-right:4px}
+.prob-fill{height:100%;border-radius:3px}
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-hdr">
+  <div><h1>Дашборд</h1><p>Сводная статистика информационной системы</p></div>
+  <a href="/predict" class="btn btn-primary">+ Новое предсказание</a>
+</div>
+
+<div class="g4 gap">
+  <div class="kpi b"><div class="kpi-label">Всего предсказаний</div><div class="kpi-val">{{ total }}</div><div class="kpi-sub">записей в базе</div></div>
+  <div class="kpi p"><div class="kpi-label">Клиентов в базе</div><div class="kpi-val">{{ total_customers }}</div><div class="kpi-sub">активных профилей</div></div>
+  <div class="kpi r"><div class="kpi-label">Прогноз ухода</div><div class="kpi-val">{{ churned }}</div><div class="kpi-sub">{{ "%.1f"|format(churned/total*100 if total else 0) }}% от общего</div></div>
+  <div class="kpi y"><div class="kpi-label">Средний риск</div><div class="kpi-val">{{ avg_prob }}%</div><div class="kpi-sub">средняя вероятность</div></div>
+</div>
+
+<div class="g2 gap">
+  <div class="card">
+    <div class="card-title">Распределение по уровню риска</div>
+    {% if total > 0 %}
+    <div class="bar-row"><div class="bar-label">🔴 ВЫСОКИЙ</div><div class="bar-track"><div class="bar-fill" style="width:{{ (high/total*100)|round(1) }}%;background:var(--red)"></div></div><div class="bar-val">{{ high }}</div></div>
+    <div class="bar-row"><div class="bar-label">🟡 СРЕДНИЙ</div><div class="bar-track"><div class="bar-fill" style="width:{{ (mid/total*100)|round(1) }}%;background:var(--yellow)"></div></div><div class="bar-val">{{ mid }}</div></div>
+    <div class="bar-row"><div class="bar-label">🟢 НИЗКИЙ</div><div class="bar-track"><div class="bar-fill" style="width:{{ (low/total*100)|round(1) }}%;background:var(--green)"></div></div><div class="bar-val">{{ low }}</div></div>
+    {% else %}<div class="empty" style="padding:1.5rem">Нет данных — <a href="/predict" style="color:var(--accent)">сделайте первое предсказание</a></div>{% endif %}
+  </div>
+  <div class="card">
+    <div class="card-title">Соотношение отток / удержание</div>
+    {% if total > 0 %}
+    <div style="display:flex;align-items:center;gap:2rem;margin-top:.5rem">
+      <svg width="110" height="110" viewBox="0 0 110 110">
+        {% set r=44 %} {% set circ=3.14159*2*r %} {% set cp=churned/total %}
+        <circle cx="55" cy="55" r="{{ r }}" fill="none" stroke="var(--green)" stroke-width="14"
+          stroke-dasharray="{{ circ }}" stroke-dashoffset="{{ circ*cp }}" transform="rotate(-90 55 55)"/>
+        <circle cx="55" cy="55" r="{{ r }}" fill="none" stroke="var(--red)" stroke-width="14"
+          stroke-dasharray="{{ circ }}" stroke-dashoffset="{{ circ*(1-cp) }}"
+          transform="rotate({{ 360*(1-cp)-90 }} 55 55)"/>
+        <text x="55" y="55" text-anchor="middle" dominant-baseline="central" font-family="var(--mono)" font-size="13" font-weight="700" fill="var(--text)">{{ total }}</text>
+      </svg>
+      <div>
+        <div style="display:flex;align-items:center;gap:.5rem;margin-bottom:.6rem;font-size:.82rem">
+          <div style="width:10px;height:10px;border-radius:50%;background:var(--green);flex-shrink:0"></div>
+          Остаются — {{ stayed }} ({{ "%.0f"|format(stayed/total*100) }}%)
+        </div>
+        <div style="display:flex;align-items:center;gap:.5rem;font-size:.82rem">
+          <div style="width:10px;height:10px;border-radius:50%;background:var(--red);flex-shrink:0"></div>
+          Уходят — {{ churned }} ({{ "%.0f"|format(churned/total*100) }}%)
+        </div>
+      </div>
+    </div>
+    {% else %}<div class="empty" style="padding:1.5rem">Нет данных</div>{% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title" style="display:flex;justify-content:space-between;align-items:center">
+    <span>Последние предсказания</span>
+    <a href="/history" style="color:var(--accent);font-size:.72rem;text-decoration:none">Все →</a>
+  </div>
+  {% if recent %}
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>#</th><th>Клиент</th><th>Страна</th><th>Возраст</th><th>Вероятность</th><th>Риск</th><th>Аналитик</th><th>Дата</th></tr></thead>
+    <tbody>
+    {% for p in recent %}
+    <tr>
+      <td class="mono" style="color:var(--muted);font-size:.72rem">{{ p.id }}</td>
+      <td>{{ p.customer.full_name if p.customer else '—' }}</td>
+      <td class="mono" style="font-size:.78rem">{{ p.geography }}</td>
+      <td>{{ p.age }}</td>
+      <td>
+        <span class="prob-spark"><span class="prob-fill" style="width:{{ (p.probability*100)|round }}%;background:{% if p.probability >= 0.7 %}var(--red){% elif p.probability >= 0.4 %}var(--yellow){% else %}var(--green){% endif %}"></span></span>
+        <span class="mono" style="font-size:.78rem;color:{% if p.probability >= 0.7 %}var(--red){% elif p.probability >= 0.4 %}var(--yellow){% else %}var(--green){% endif %}">{{ "%.1f"|format(p.probability*100) }}%</span>
+      </td>
+      <td><span class="risk risk-{% if p.risk_level=='ВЫСОКИЙ' %}high{% elif p.risk_level=='СРЕДНИЙ' %}mid{% else %}low{% endif %}">{{ p.risk_level }}</span></td>
+      <td style="font-size:.78rem;color:var(--muted)">{{ p.user.full_name if p.user else '—' }}</td>
+      <td class="mono" style="font-size:.7rem;color:var(--muted)">{{ p.created_at.strftime('%d.%m %H:%M') }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="empty"><div class="big">📭</div><a href="/predict" style="color:var(--accent)">Сделайте первое предсказание →</a></div>
+  {% endif %}
+</div>
+{% endblock %}
